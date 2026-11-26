@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bakkalım Cebimde</title>
+<style>
+:root{--bg:#fff6ec;--card:#fff;--tx:#2a1d18;--mu:#7a6358;--pr:#d2004b;--ln:#efdcd2;--soft:#fdeadf}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif;padding-bottom:90px}
+.w{max-width:560px;margin:0 auto;padding:14px}
+h2{font-size:18px;margin:18px 0 8px;border-left:5px solid var(--pr);padding-left:10px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card{background:var(--card);border:2px solid var(--ln);border-radius:18px;padding:12px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.em{background:var(--soft);border-radius:14px;text-align:center;font-size:48px;padding:12px}
+.pr{color:var(--pr);font-weight:700}.mu{color:var(--mu);font-size:14px}
+button{font:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--pr);color:#fff;font-weight:600}
+button.o{background:none;border:2px solid var(--pr);color:var(--pr)}button.g{background:var(--soft);color:var(--tx)}
+.q{display:flex;align-items:center;justify-content:space-between;margin-top:8px}.q b{font-size:18px}.q button{width:44px;padding:8px}
+input,select,textarea{font:inherit;width:100%;padding:10px;border-radius:12px;border:2px solid var(--ln);background:var(--card);color:var(--tx);margin:4px 0}
+.tabs{display:flex;gap:6px;margin:10px 0;font-size:13px}.tabs button{flex:1;padding:10px 4px;background:var(--soft);color:var(--tx)}.tabs button.on{background:var(--pr);color:#fff}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px;background:var(--card);border-top:2px solid var(--ln)}
+.bar button{width:100%;max-width:532px;display:block;margin:0 auto}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0}
+.badge{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--soft)}
+.c{text-align:center;padding-top:40px}
+a.wa{display:block;text-align:center;text-decoration:none;background:#25d366;color:#fff;font-weight:700;border-radius:12px;padding:12px;margin-top:6px}
+.warn{background:var(--soft);border-radius:14px;padding:12px;margin:10px 0}
+</style></head><body><div class="w" id="app"></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const CFG={apiKey:"AIzaSyBZvYhT2pDHdiBlq69ARa4cRZUb3oYTaJk",authDomain:"siparis-app-2094f.firebaseapp.com",projectId:"siparis-app-2094f",storageBucket:"siparis-app-2094f.firebasestorage.app",messagingSenderId:"760551863414",appId:"1:760551863414:web:5593c03caa83ea0f749b57"};
+// BURAYI DOLDUR: yönetici UID'n (Authentication > Users > User UID), kendi WhatsApp numaran ve havale bilgin
+const ADMIN_UID="JGTi5AmlivVElryMddlUbz2J06z2";
+const ADMIN_PHONE="905306840526";
+const PAY_INFO="Havale bilgileri için bize WhatsApp’tan yazın.";
+firebase.initializeApp(CFG);const auth=firebase.auth(),db=firebase.firestore();
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt=n=>Number(n).toFixed(2)+" TL";
+const nk=s=>String(s||"").toLocaleLowerCase("tr").replace(/ş/g,"s").replace(/ı/g,"i").replace(/ğ/g,"g").replace(/ü/g,"u").replace(/ö/g,"o").replace(/ç/g,"c").replace(/[^a-z0-9]/g,"");
+const REYON=["Temel Gıda","Süt Ürünleri","Manav","İçecek","Temizlik"];
+const PAYS=["Kapıda nakit","Kapıda kart","Havale / EFT"];
+const ST=["Yeni","Hazırlanıyor","Teslim edildi"];
+const SEED=[["Kayı Yumurta","🥚",10,"adet","Temel Gıda"],["Kınalı Peynir","🧀",550,"kilo","Süt Ürünleri"],["Domates","🍅",60,"kilo","Manav"],["Patates","🥔",30,"kilo","Manav"]];
+const ERR={"auth/invalid-credential":"E-posta veya şifre yanlış.","auth/wrong-password":"Şifre yanlış.","auth/user-not-found":"Bu e-posta kayıtlı değil.","auth/email-already-in-use":"Bu e-posta zaten kayıtlı, giriş yap.","auth/weak-password":"Şifre en az 6 karakter olmalı.","auth/invalid-email":"E-posta geçersiz.","auth/network-request-failed":"İnternet bağlantısı yok.","permission-denied":"Yetki yok (güvenlik kuralları)."};
+let S={user:null,uid:"",me:null,loading:true,mode:"in",shops:[],myShop:null,orders:[],shopId:null,tab:"shops",cart:{},note:"",adr:"",cphone:"",pay:"",dt:"",inarea:false,msg:"",cf:null,ep:null,key:"",subs:[]};
+const isAdmin=()=>S.uid===ADMIN_UID;
+const role=()=>isAdmin()?"admin":S.me?.role;
+const cur=()=>S.shops.find(x=>x.id===S.shopId);
+const prods=()=>cur()?.products||[];
+const em=e=>ERR[e?.code]||(e?.code?e.code+": ":"")+(e?.message||"Hata");
+const fail=e=>{S.msg=typeof e==="string"?e:em(e);render();scrollTo(0,0)};
+const unsub=()=>{S.subs.forEach(f=>f());S.subs=[]};
+
+auth.onAuthStateChanged(u=>{
+  unsub();S.key="";S.user=u;S.uid=u?u.uid:"";S.me=null;S.myShop=null;S.shops=[];S.orders=[];S.cart={};S.shopId=null;S.msg="";S.loading=!!u;
+  render();if(!u)return;
+  S.subs.push(db.collection("users").doc(u.uid).onSnapshot(d=>{S.me=d.exists?d.data():null;S.loading=false;
+    if(!S.tab||S.tab==="shops"&&role()==="sell")S.tab=role()==="sell"?"orders":"shops";
+    start();render()},e=>{S.loading=false;fail(e)}));
+});
+function start(){
+  const r=role();const k=r+"|"+(S.me?.il||"")+"|"+(S.me?.ilce||"");if(!r||k===S.key)return;S.key=k;
+  S.subs=S.subs.slice(0,1);
+  const er=e=>fail(e);
+  if(r==="admin"){S.tab=S.tab==="shops"?"admin":S.tab;S.subs.push(db.collection("shops").onSnapshot(s=>{S.shops=s.docs.map(d=>({id:d.id,...d.data()}));render()},er))}
+  else if(r==="cust"&&S.me.il&&S.me.ilce){
+    S.subs.push(db.collection("shops").where("active","==",true).where("ilceKey","==",nk(S.me.il)+"/"+nk(S.me.ilce)).onSnapshot(s=>{S.shops=s.docs.map(d=>({id:d.id,...d.data()}));render()},er));
+    S.subs.push(db.collection("orders").where("uid","==",S.uid).onSnapshot(s=>{S.orders=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.t-a.t);render()},er));
+  }else if(r==="sell"){
+    S.subs.push(db.collection("shops").doc(S.uid).onSnapshot(d=>{S.myShop=d.exists?{id:d.id,...d.data()}:null;render()},er));
+    S.subs.push(db.collection("orders").where("shop","==",S.uid).onSnapshot(s=>{S.orders=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.t-a.t);render()},er));
+  }
+}
+function go(t){S.tab=t;S.msg="";render();scrollTo(0,0)}
+const val=i=>($("#"+i)?.value||"").trim();
+
+// ---- giriş ----
+async function login(){try{await auth.signInWithEmailAndPassword(val("em"),$("#pw").value)}catch(e){fail(e)}}
+async function register(){try{await auth.createUserWithEmailAndPassword(val("em"),$("#pw").value)}catch(e){fail(e)}}
+async function reset(){const e=val("em");if(!e)return fail("Önce e-postanı yaz.");try{await auth.sendPasswordResetEmail(e);S.msg="Şifre sıfırlama e-postası gönderildi ✅";render()}catch(x){fail(x)}}
+function logout(){auth.signOut()}
+async function saveProfile(){
+  const name=val("pn"),r=$("#pr")?.value||S.me?.role,il=val("pil"),ilce=val("pic"),phone=val("pph");
+  if(!name)return fail("Adını yaz.");
+  if(r==="cust"&&(!il||!ilce))return fail("İl ve ilçeni yaz.");
+  try{S.key="";await db.collection("users").doc(S.uid).set({name,role:r,il:r==="cust"?il:"",ilce:r==="cust"?ilce:"",phone});S.msg="Kaydedildi ✅"}catch(e){return fail(e)}
+}
+
+// ---- müşteri ----
+function pick(id){if(S.shopId!==id){S.cart={};S.dt="";S.inarea=false}S.shopId=id;S.tab="shop";S.msg="";render();scrollTo(0,0)}
+function inc(id,d){const v=Math.max(0,(S.cart[id]||0)+d);if(v)S.cart[id]=v;else delete S.cart[id];render()}
+const cartItems=()=>prods().filter(p=>S.cart[p.id]).map(p=>({...p,q:S.cart[p.id]}));
+const total=()=>cartItems().reduce((a,p)=>a+p.q*p.price,0);
+const count=()=>Object.keys(S.cart).length;
+async function order(){
+  const items=cartItems(),sh=cur();if(!items.length||!sh)return;
+  S.note=$("#note")?.value||"";
+  if(!S.dt)return fail("Lütfen teslimat şeklini seç (kurye veya gelip alacağım).");
+  if(S.dt==="kurye"){if(!sh.km)return fail("Bu bakkal kurye hizmeti vermiyor.");if(!S.inarea)return fail("Kurye için adresinin bakkalın hizmet bölgesinde ("+sh.km+" km) olduğunu onaylamalısın.");if(!(S.adr||"").trim())return fail("Lütfen açık adresini yaz.")}
+  if((S.cphone||"").replace(/\D/g,"").length<10)return fail("Lütfen geçerli bir WhatsApp numarası yaz.");
+  if(!S.pay)return fail("Lütfen ödeme şeklini seç.");
+  if(sh.min&&total()<sh.min)return fail("Minimum sipariş tutarı "+fmt(sh.min)+". "+fmt(sh.min-total())+" daha ürün eklemelisin.");
+  try{
+    await db.collection("orders").add({t:Date.now(),shop:sh.id,shopName:sh.name,name:S.me.name,uid:S.uid,note:S.note,phone:S.cphone.trim(),adr:S.dt==="kurye"?S.adr.trim():"",dt:S.dt,pay:S.pay,status:"Yeni",total:total(),items:items.map(p=>({n:p.name,e:p.emoji,q:p.q,u:p.unit,p:p.price}))});
+    S.cart={};S.note="";S.tab="mine";S.msg="Siparişin alındı ✅ Aşağıdaki yeşil butonla WhatsApp’tan da gönder.";
+  }catch(e){return fail(e)}
+  render();scrollTo(0,0);
+}
+async function setStatus(id,s){try{await db.collection("orders").doc(id).update({status:s})}catch(e){fail(e)}}
+async function setPay(id,v){try{await db.collection("orders").doc(id).update({pay:v});S.msg="Ödeme şekli güncellendi ✅";render()}catch(e){fail(e)}}
+function askDel(k){S.cf=S.cf===k?null:k;render()}
+async function delO(id){S.cf=null;try{await db.collection("orders").doc(id).delete();S.msg="Sipariş silindi";render()}catch(e){fail(e)}}
+
+// ---- bakkal ----
+async function saveShop(patch){
+  const b=S.myShop||{};
+  const d={name:b.name||"",phone:b.phone||"",min:b.min||0,km:b.km||0,area:b.area||"",il:b.il||"",ilce:b.ilce||"",addr:b.addr||"",products:b.products||[],active:b.active||false,until:b.until||0,...patch};
+  d.ilceKey=nk(d.il)+"/"+nk(d.ilce);
+  try{await db.collection("shops").doc(S.uid).set(d);return true}catch(e){fail(e);return false}
+}
+async function saveSettings(){
+  const name=val("sn"),phone=val("ph"),il=val("sil"),ilce=val("sic"),addr=val("sad"),area=val("ar");
+  const min=parseFloat(val("mn").replace(",","."))||0,km=parseFloat(val("km").replace(",","."))||0;
+  if(!name)return fail("Dükkan adı gerekli.");
+  if(!il||!ilce||!addr)return fail("İl, ilçe ve dükkan adresi zorunlu.");
+  if(phone.replace(/\D/g,"").length<10)return fail("Geçerli bir WhatsApp numarası gerekli.");
+  if(await saveShop({name,phone,il,ilce,addr,area,min,km})){S.msg="Kaydedildi ✅";render()}
+}
+async function addP(){
+  const price=parseFloat(val("pp").replace(",","."));
+  if(!val("pn")||isNaN(price))return fail("Ürün adı ve fiyat gerekli.");
+  if(await saveShop({products:[...(S.myShop.products||[]),{id:"p"+Date.now().toString(36),name:val("pn"),emoji:val("pe")||"🛒",price,unit:$("#pu").value,reyon:$("#pr2").value}]})){S.msg="Ürün eklendi ✅";render()}
+}
+async function seed(){await saveShop({products:SEED.map(([name,emoji,price,unit,reyon],i)=>({id:"s"+i,name,emoji,price,unit,reyon}))})}
+async function delP(id){S.cf=null;await saveShop({products:S.myShop.products.filter(p=>p.id!==id)})}
+function editPrice(id){S.ep=S.ep===id?null:id;render()}
+async function savePrice(id){const n=parseFloat(val("np").replace(",","."));if(!isNaN(n))await saveShop({products:S.myShop.products.map(p=>p.id===id?{...p,price:n}:p)});S.ep=null;render()}
+
+// ---- yönetici ----
+async function activate(id,days){const s=S.shops.find(x=>x.id===id);const base=Math.max(Date.now(),s?.until||0);try{await db.collection("shops").doc(id).update({active:true,until:base+days*864e5})}catch(e){fail(e)}}
+async function deactivate(id){try{await db.collection("shops").doc(id).update({active:false})}catch(e){fail(e)}}
+async function expireAll(){const l=S.shops.filter(s=>s.active&&s.until<Date.now());for(const s of l)await deactivate(s.id);S.msg=l.length+" dükkan pasifleştirildi";render()}
+
+// ---- yardımcılar ----
+function norm(ph){let p=String(ph).replace(/\D/g,"");if(p.startsWith("0"))p="90"+p.slice(1);else if(p.length===10)p="90"+p;return p}
+function waShop(o){
+  const sh=S.shops.find(x=>x.id===o.shop);if(!sh)return"";
+  const t="Merhaba "+sh.name+", sipariş vermek istiyorum.\nAdım: "+o.name+"\n\n"+o.items.map(i=>"• "+i.n+" × "+i.q+" "+i.u+" = "+fmt(i.q*i.p)).join("\n")+"\n\nToplam: "+fmt(o.total)+"\nTeslimat: "+(o.dt==="kurye"?"Kurye\nAdres: "+o.adr:"Gelip alacağım")+"\nÖdeme: "+o.pay+(o.note?"\nNot: "+o.note:"");
+  return "https://wa.me/"+norm(sh.phone)+"?text="+encodeURIComponent(t);
+}
+const waCust=o=>"https://wa.me/"+norm(o.phone)+"?text="+encodeURIComponent("Merhaba "+o.name+", "+o.shopName+" siparişiniz hakkında yazıyorum.");
+const dstr=t=>t?new Date(t).toLocaleDateString("tr-TR"):"-";
+
+// ---- ekranlar ----
+function pcard(p){const q=S.cart[p.id]||0;return `<div class="card"><div class="em">${esc(p.emoji)}</div><div style="margin-top:8px"><b>${esc(p.name)}</b></div><div><span class="pr">${fmt(p.price)}</span> <span class="mu">/ ${esc(p.unit)}</span></div><div class="q"><button class="o" onclick="inc('${p.id}',-1)">−</button><b>${q}</b><button onclick="inc('${p.id}',1)">+</button></div></div>`}
+function shops(){
+  if(!S.shops.length)return `<p class="mu c">Senin ilçende (${esc(S.me.ilce)}) henüz aktif bakkal yok.</p>`;
+  return `<h2>Bakkalını seç</h2>`+S.shops.map(s=>`<div class="card"><div class="row"><span><b>🏪 ${esc(s.name)}</b><br><span class="mu">📍 ${esc(s.addr)}<br>${(s.products||[]).length} ürün${s.min?" · min. "+fmt(s.min):""}${s.km?" · kurye "+s.km+" km":""}</span></span><button onclick="pick('${s.id}')">Gir</button></div></div>`).join("");
+}
+function shop(){
+  if(!cur())return `<p class="mu c">Önce bir bakkal seç.<br><br><button onclick="go('shops')">Bakkallar</button></p>`;
+  const P=prods();if(!P.length)return `<p class="mu c">Bu bakkal henüz ürün eklememiş.</p>`;
+  const rs=[...new Set(P.map(p=>p.reyon))],c=cur();
+  return `<p class="mu">📍 ${esc(c.addr)}</p>`+(c.min?`<p class="mu">Minimum sipariş tutarı: <b>${fmt(c.min)}</b></p>`:"")+(c.km?`<p class="mu">🛵 Kurye hizmeti: <b>${c.km} km</b>’ye kadar${c.area?" ("+esc(c.area)+")":""}</p>`:`<p class="mu">Bu bakkal kurye vermiyor, gelip alman gerekir.</p>`)+rs.map(r=>`<h2>${esc(r)} reyonu</h2><div class="grid">${P.filter(p=>p.reyon===r).map(pcard).join("")}</div>`).join("");
+}
+function cart(){
+  const it=cartItems();
+  if(!it.length)return `<p class="mu c">Sepetin boş.<br><br><button onclick="go('${cur()?"shop":"shops"}')">Alışverişe dön</button></p>`;
+  const c=cur();
+  return `<h2>Sepetim · ${esc(c.name)}</h2>`+it.map(p=>`<div class="card"><div class="row"><span>${esc(p.emoji)} <b>${esc(p.name)}</b><br><span class="mu">${fmt(p.price)} / ${esc(p.unit)}</span></span><span class="q" style="margin:0;gap:8px"><button class="o" onclick="inc('${p.id}',-1)">−</button><b>${p.q}</b><button onclick="inc('${p.id}',1)">+</button></span></div><div class="row mu"><span>Ara toplam</span><b>${fmt(p.q*p.price)}</b></div></div>`).join("")+
+  `<select id="dt" onchange="S.dt=this.value;render()"><option value="">Teslimat şeklini seç *</option>${c.km?`<option value="kurye" ${S.dt==="kurye"?"selected":""}>🛵 Kurye getirsin</option>`:""}<option value="gel" ${S.dt==="gel"?"selected":""}>🚶 Ben gelip alacağım</option></select>${S.dt==="kurye"?`<label class="mu" style="display:block;margin:4px 0"><input type="checkbox" style="width:auto;margin-right:6px" ${S.inarea?"checked":""} onchange="S.inarea=this.checked">Adresim kurye bölgesinde (en fazla ${c.km} km${c.area?" · "+esc(c.area):""})</label><textarea id="adr" rows="2" placeholder="Açık adres * (mahalle, sokak, bina, daire no)" oninput="S.adr=this.value">${esc(S.adr)}</textarea>`:""}<input id="cph" inputmode="tel" placeholder="WhatsApp numaran *" value="${esc(S.cphone||S.me.phone||"")}" oninput="S.cphone=this.value"><select id="pay" onchange="S.pay=this.value"><option value="">Ödeme şeklini seç *</option>${PAYS.map(x=>`<option ${S.pay===x?"selected":""}>${x}</option>`).join("")}</select><textarea id="note" rows="2" placeholder="Sipariş notu (isteğe bağlı)">${esc(S.note)}</textarea><div class="row"><b>Toplam</b><b class="pr">${fmt(total())}</b></div>`;
+}
+function ordCard(o,seller){
+  const ci=ST.indexOf(o.status);
+  return `<div class="card"><div class="row"><b>${seller?esc(o.name):"🏪 "+esc(o.shopName)}</b><span class="badge">${esc(o.status)}</span></div><div class="mu">${new Date(o.t).toLocaleString("tr-TR")}</div>`+
+  (!seller?`<div style="display:flex;gap:4px;margin:8px 0">${ST.map((s,i)=>`<div style="flex:1;text-align:center;font-size:12px;padding:8px 2px;border-radius:10px;background:${i<=ci?"var(--pr)":"var(--soft)"};color:${i<=ci?"#fff":"var(--mu)"}">${["📝","👨‍🍳","✅"][i]}<br>${i?s:"Alındı"}</div>`).join("")}</div>`:"")+
+  o.items.map(i=>`<div class="row"><span>${esc(i.e)} ${esc(i.n)} × ${i.q} ${esc(i.u)}</span><span>${fmt(i.q*i.p)}</span></div>`).join("")+
+  (o.dt?`<div class="row"><span class="mu">Teslimat</span><b>${o.dt==="kurye"?"🛵 Kurye ile":"🚶 Gelip alacak"}</b></div>`:"")+(o.adr?`<div class="mu">📍 Adres: ${esc(o.adr)}</div>`:"")+
+  `<div class="row"><span class="mu">Ödeme şekli</span>${seller||o.status==="Teslim edildi"?`<b>${esc(o.pay||"belirtilmedi")}</b>`:`<select style="width:auto;margin:0" onchange="setPay('${o.id}',this.value)">${PAYS.map(x=>`<option ${o.pay===x?"selected":""}>${x}</option>`).join("")}</select>`}</div>`+
+  (o.note?`<div class="mu">Not: ${esc(o.note)}</div>`:"")+`<div class="row"><b>Toplam</b><b class="pr">${fmt(o.total)}</b></div>`+
+  (seller?(o.phone?`<a class="wa" href="${waCust(o)}" target="_blank" rel="noopener">💬 Müşteriye WhatsApp’tan yaz (${esc(o.phone)})</a>`:"")+`<div style="display:flex;gap:6px;margin-top:6px">${ST.map(s=>`<button class="${o.status===s?"":"g"}" style="flex:1;padding:8px 4px;font-size:13px" onclick="setStatus('${o.id}','${s}')">${s}</button>`).join("")}</div>`
+  :(S.shops.some(x=>x.id===o.shop)?`<a class="wa" href="${waShop(o)}" target="_blank" rel="noopener">💬 WhatsApp ile bakkala gönder</a>`:"")+(S.cf==="o"+o.id?`<div style="display:flex;gap:6px;margin-top:6px"><button style="flex:1" onclick="delO('${o.id}')">Evet, sil</button><button class="g" style="flex:1" onclick="askDel('o${o.id}')">Vazgeç</button></div>`:`<button class="o" style="width:100%;margin-top:6px" onclick="askDel('o${o.id}')">🗑 Siparişi sil</button>`))+`</div>`;
+}
+const mine=()=>`<h2>Siparişlerim</h2>`+(S.orders.length?S.orders.map(o=>ordCard(o,false)).join(""):`<p class="mu c">Henüz siparişin yok.</p>`);
+function status(){const s=S.myShop;if(!s)return `<div class="warn">Önce “Dükkanım” sekmesinden dükkanını kur.</div>`;
+  if(s.active)return `<div class="warn">✅ Dükkanın aktif. Bitiş tarihi: <b>${dstr(s.until)}</b></div>`;
+  return `<div class="warn">⏳ Dükkanın henüz aktif değil, müşteriler göremez. Ödemeyi yaptıktan sonra yönetici aktif eder.<br>${esc(PAY_INFO)}<br><a class="wa" href="https://wa.me/${ADMIN_PHONE}" target="_blank" rel="noopener">💬 Yöneticiye yaz</a></div>`}
+const sOrders=()=>status()+`<h2>Gelen siparişler</h2>`+(S.orders.length?S.orders.map(o=>ordCard(o,true)).join(""):`<p class="mu c">Henüz sipariş yok.</p>`);
+function settings(){const s=S.myShop||{};return `<h2>${S.myShop?"Ayarlar":"Bakkalını kur"}</h2><div class="card"><div class="mu">Dükkan adı *</div><input id="sn" value="${esc(s.name)}" placeholder="Örn: Furkan Market"><div class="mu">İl * / İlçe * (sadece bu ilçedeki müşteriler görür)</div><div style="display:flex;gap:6px"><input id="sil" placeholder="İl" value="${esc(s.il)}"><input id="sic" placeholder="İlçe" value="${esc(s.ilce)}"></div><div class="mu">Dükkan adresi *</div><textarea id="sad" rows="2">${esc(s.addr)}</textarea><div class="mu">WhatsApp numaran *</div><input id="ph" inputmode="tel" value="${esc(s.phone)}" placeholder="05xx xxx xx xx"><div class="mu">Minimum sipariş tutarı (TL, 0 = sınır yok)</div><input id="mn" inputmode="decimal" value="${s.min||""}"><div class="mu">Kurye mesafesi (km, 0 = kurye yok)</div><input id="km" inputmode="decimal" value="${s.km||""}"><div class="mu">Hizmet bölgesi (isteğe bağlı)</div><input id="ar" value="${esc(s.area)}"><button style="width:100%;margin-top:6px" onclick="saveSettings()">Kaydet</button></div>`}
+function sProds(){
+  if(!S.myShop)return settings();
+  const P=S.myShop.products||[];
+  return status()+settings()+`<h2>Ürün ekle</h2><div class="card"><div style="display:flex;gap:6px"><input id="pe" placeholder="🛒" style="width:70px;text-align:center"><input id="pn" placeholder="Ürün adı"></div><div style="display:flex;gap:6px"><input id="pp" inputmode="decimal" placeholder="Fiyat"><select id="pu"><option>adet</option><option>kilo</option><option>litre</option><option>paket</option></select></div><select id="pr2">${REYON.map(r=>`<option>${r}</option>`).join("")}</select><button style="width:100%;margin-top:6px" onclick="addP()">Ürünü ekle</button></div><h2>Ürünlerim</h2>`+
+  (P.length?P.map(p=>`<div class="card"><div class="row"><span>${esc(p.emoji)} <b>${esc(p.name)}</b><br><span class="mu">${esc(p.reyon)} · ${fmt(p.price)} / ${esc(p.unit)}</span></span><span>${S.ep===p.id?`<input id="np" inputmode="decimal" value="${p.price}" style="width:80px"><button onclick="savePrice('${p.id}')">Tamam</button>`:`<button class="g" onclick="editPrice('${p.id}')">Fiyat</button>`} ${S.cf==="p"+p.id?`<button onclick="delP('${p.id}')">Emin misin?</button>`:`<button class="o" onclick="askDel('p${p.id}')">Sil</button>`}</span></div></div>`).join(""):`<p class="mu c">Ürün yok.<br><br><button onclick="seed()">Örnek ürünleri ekle</button></p>`);
+}
+function admin(){
+  const l=[...S.shops].sort((a,b)=>(a.active?1:0)-(b.active?1:0)||(a.name||"").localeCompare(b.name||""));
+  return `<h2>Bakkallar (${l.length})</h2><button class="g" style="width:100%;margin-bottom:8px" onclick="expireAll()">Süresi dolanları pasifleştir</button>`+(l.length?l.map(s=>`<div class="card"><div class="row"><b>🏪 ${esc(s.name)}</b><span class="badge">${s.active?(s.until<Date.now()?"Süresi doldu":"Aktif"):"Pasif"}</span></div><div class="mu">${esc(s.il)} / ${esc(s.ilce)} · ${esc(s.addr)}<br>Tel: ${esc(s.phone)} · Bitiş: ${dstr(s.until)}</div><div style="display:flex;gap:6px;margin-top:8px"><button style="flex:1;padding:8px 4px;font-size:13px" onclick="activate('${s.id}',30)">+30 gün</button><button style="flex:1;padding:8px 4px;font-size:13px" onclick="activate('${s.id}',365)">+1 yıl</button><button class="o" style="flex:1;padding:8px 4px;font-size:13px" onclick="deactivate('${s.id}')">Pasif yap</button></div></div>`).join(""):`<p class="mu c">Henüz bakkal kaydı yok.</p>`);
+}
+function profile(first){const m=S.me||{};return `<h2>${first?"Profilini tamamla":"Profil"}</h2><div class="card"><div class="mu">Adın *</div><input id="pn" value="${esc(m.name)}">${first?`<div class="mu">Hesap türü *</div><select id="pr" onchange="S.me={...(S.me||{}),role:this.value};render()"><option value="cust" ${m.role!=="sell"?"selected":""}>Müşteri</option><option value="sell" ${m.role==="sell"?"selected":""}>Bakkal</option></select>`:""}${(m.role||"cust")==="cust"?`<div class="mu">Yaşadığın il * / ilçe * (sadece ilçendeki bakkalları görürsün)</div><div style="display:flex;gap:6px"><input id="pil" placeholder="İl" value="${esc(m.il)}"><input id="pic" placeholder="İlçe" value="${esc(m.ilce)}"></div><div class="mu">WhatsApp numaran</div><input id="pph" inputmode="tel" value="${esc(m.phone)}">`:""}<button style="width:100%;margin-top:6px" onclick="saveProfile()">Kaydet</button></div>`}
+function loginView(){return `<div class="c"><div style="font-size:64px">🏪</div><h1>Bakkalım Cebimde</h1><p class="mu">${S.mode==="in"?"Giriş yap":"Yeni hesap oluştur"}</p><input id="em" type="email" placeholder="E-posta" autocomplete="email"><input id="pw" type="password" placeholder="Şifre (en az 6 karakter)" autocomplete="${S.mode==="in"?"current-password":"new-password"}">${S.msg?`<p class="pr">${esc(S.msg)}</p>`:""}<button style="width:100%;margin-top:8px" onclick="${S.mode==="in"?"login()":"register()"}">${S.mode==="in"?"Giriş yap":"Kayıt ol"}</button><button class="o" style="width:100%;margin-top:8px" onclick="S.mode='${S.mode==="in"?"up":"in"}';S.msg='';render()">${S.mode==="in"?"Hesabım yok, kayıt ol":"Hesabım var, giriş yap"}</button><p><a href="#" onclick="reset();return false" class="mu">Şifremi unuttum</a></p></div>`}
+
+function render(){
+  const a=$("#app"),keep=document.activeElement?.id,kv=document.activeElement?.value;let h="";
+  if(!S.user)h=loginView();
+  else if(S.loading)h=`<p class="mu c">Yükleniyor…</p>`;
+  else if(!isAdmin()&&!S.me)h=`<div class="top"><b>${esc(S.user.email)}</b><button class="o" onclick="logout()">Çıkış</button></div>`+(S.msg?`<p class="pr">${esc(S.msg)}</p>`:"")+profile(true);
+  else{
+    const r=role();
+    const tabs=r==="admin"?[["admin","Bakkallar"]]:r==="sell"?[["orders","Siparişler"],["prods","Dükkanım"]]:[["shops","Bakkallar"],["shop","Reyonlar"],["cart","Sepet"+(count()?` (${count()})`:"")],["mine","Siparişlerim"],["prof","Profil"]];
+    const sub=r==="admin"?"Yönetici":r==="sell"?"🏪 "+esc(S.myShop?.name||"Bakkalını kur"):(cur()?"🏪 "+esc(cur().name):"📍 "+esc(S.me.ilce)+" · bakkal seçilmedi");
+    let t=S.tab;if(!tabs.some(x=>x[0]===t))t=tabs[0][0];
+    h=`<div class="top"><div><b>Merhaba ${esc(S.me?.name||"Yönetici")}</b><div class="mu">${sub}</div></div><button class="o" onclick="logout()">Çıkış</button></div><div class="tabs">${tabs.map(x=>`<button class="${t===x[0]?"on":""}" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>${S.msg?`<p class="pr">${esc(S.msg)}</p>`:""}`;
+    h+=({shops,shop,cart,mine,prof:()=>profile(false),orders:sOrders,prods:sProds,admin}[t])();
+    if(r==="cust"&&t==="shop"&&count())h+=`<div class="bar"><button onclick="go('cart')">Sepete git · ${fmt(total())}</button></div>`;
+    if(r==="cust"&&t==="cart"&&count()){const m=cur()?.min||0;h+=m&&total()<m?`<div class="bar"><button disabled style="opacity:.5">Minimum ${fmt(m)} · ${fmt(m-total())} daha ekle</button></div>`:`<div class="bar"><button onclick="order()">Siparişi ver · ${fmt(total())}</button></div>`}
+  }
+  a.innerHTML=h;
+  if(keep){const e=document.getElementById(keep);if(e&&kv!==undefined){e.value=kv;e.focus()}}
+}
+render();
+</script></body></html>
