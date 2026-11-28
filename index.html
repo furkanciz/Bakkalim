@@ -45,7 +45,11 @@ const PAYS=["Kapıda nakit","Kapıda kart","Havale / EFT"];
 const ST=["Yeni","Hazırlanıyor","Teslim edildi"];
 const SEED=[["Kayı Yumurta","🥚",10,"adet","Temel Gıda"],["Kınalı Peynir","🧀",550,"kilo","Süt Ürünleri"],["Domates","🍅",60,"kilo","Manav"],["Patates","🥔",30,"kilo","Manav"]];
 const ERR={"auth/invalid-credential":"E-posta veya şifre yanlış.","auth/wrong-password":"Şifre yanlış.","auth/user-not-found":"Bu e-posta kayıtlı değil.","auth/email-already-in-use":"Bu e-posta zaten kayıtlı, giriş yap.","auth/weak-password":"Şifre en az 6 karakter olmalı.","auth/invalid-email":"E-posta geçersiz.","auth/network-request-failed":"İnternet bağlantısı yok.","permission-denied":"Yetki yok (güvenlik kuralları)."};
-let S={user:null,uid:"",me:null,loading:true,mode:"in",shops:[],myShop:null,orders:[],shopId:null,tab:"shops",cart:{},note:"",adr:"",cphone:"",pay:"",dt:"",inarea:false,msg:"",cf:null,ep:null,key:"",subs:[]};
+let S={newCount:0,user:null,uid:"",me:null,loading:true,mode:"in",shops:[],myShop:null,orders:[],shopId:null,tab:"shops",cart:{},note:"",adr:"",cphone:"",pay:"",dt:"",inarea:false,msg:"",cf:null,ep:null,key:"",subs:[]};
+const hm=x=>{const[a,b]=String(x).split(":");return (+a||0)*60+(+b||0)};
+function isOpen(s){if(s.open===false)return false;if(s.openFrom&&s.openTo){const n=new Date(),m=n.getHours()*60+n.getMinutes(),f=hm(s.openFrom),t=hm(s.openTo);return f<=t?(m>=f&&m<t):(m>=f||m<t)}return true}
+let actx=null;document.addEventListener("click",()=>{if(!actx)try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}});
+function beep(){try{if(actx){const o=actx.createOscillator(),g=actx.createGain();o.connect(g);g.connect(actx.destination);o.frequency.value=880;g.gain.value=.25;o.start();setTimeout(()=>{o.frequency.value=660},200);setTimeout(()=>o.stop(),550)}}catch(e){}try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}}
 const isAdmin=()=>S.uid===ADMIN_UID;
 const role=()=>isAdmin()?"admin":S.me?.role;
 const cur=()=>S.shops.find(x=>x.id===S.shopId);
@@ -71,7 +75,7 @@ function start(){
     S.subs.push(db.collection("orders").where("uid","==",S.uid).onSnapshot(s=>{S.orders=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.t-a.t);render()},er));
   }else if(r==="sell"){
     S.subs.push(db.collection("shops").doc(S.uid).onSnapshot(d=>{S.myShop=d.exists?{id:d.id,...d.data()}:null;render()},er));
-    S.subs.push(db.collection("orders").where("shop","==",S.uid).onSnapshot(s=>{S.orders=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.t-a.t);render()},er));
+    (()=>{let first=true;S.subs.push(db.collection("orders").where("shop","==",S.uid).onSnapshot(s=>{S.orders=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.t-a.t);const n=s.docChanges().filter(c=>c.type==="added").length;if(!first&&n){S.newCount+=n;beep()}first=false;render()},er))})();
   }
 }
 function go(t){S.tab=t;S.msg="";render();scrollTo(0,0)}
@@ -92,11 +96,12 @@ async function saveProfile(){
 // ---- müşteri ----
 function pick(id){if(S.shopId!==id){S.cart={};S.dt="";S.inarea=false}S.shopId=id;S.tab="shop";S.msg="";render();scrollTo(0,0)}
 function inc(id,d){const v=Math.max(0,(S.cart[id]||0)+d);if(v)S.cart[id]=v;else delete S.cart[id];render()}
-const cartItems=()=>prods().filter(p=>S.cart[p.id]).map(p=>({...p,q:S.cart[p.id]}));
+const cartItems=()=>prods().filter(p=>S.cart[p.id]&&!p.out).map(p=>({...p,q:S.cart[p.id]}));
 const total=()=>cartItems().reduce((a,p)=>a+p.q*p.price,0);
 const count=()=>Object.keys(S.cart).length;
 async function order(){
   const items=cartItems(),sh=cur();if(!items.length||!sh)return;
+  if(!isOpen(sh))return fail("Bu bakkal şu an kapalı.");
   S.note=$("#note")?.value||"";
   if(!S.dt)return fail("Lütfen teslimat şeklini seç (kurye veya gelip alacağım).");
   if(S.dt==="kurye"){if(!sh.km)return fail("Bu bakkal kurye hizmeti vermiyor.");if(!S.inarea)return fail("Kurye için adresinin bakkalın hizmet bölgesinde ("+sh.km+" km) olduğunu onaylamalısın.");if(!(S.adr||"").trim())return fail("Lütfen açık adresini yaz.")}
@@ -117,17 +122,17 @@ async function delO(id){S.cf=null;try{await db.collection("orders").doc(id).dele
 // ---- bakkal ----
 async function saveShop(patch){
   const b=S.myShop||{};
-  const d={name:b.name||"",phone:b.phone||"",min:b.min||0,km:b.km||0,area:b.area||"",il:b.il||"",ilce:b.ilce||"",addr:b.addr||"",products:b.products||[],active:b.active||false,until:b.until||0,...patch};
+  const d={name:b.name||"",phone:b.phone||"",min:b.min||0,km:b.km||0,area:b.area||"",il:b.il||"",ilce:b.ilce||"",addr:b.addr||"",products:b.products||[],active:b.active||false,until:b.until||0,open:b.open!==false,openFrom:b.openFrom||"",openTo:b.openTo||"",...patch};
   d.ilceKey=nk(d.il)+"/"+nk(d.ilce);
   try{await db.collection("shops").doc(S.uid).set(d);return true}catch(e){fail(e);return false}
 }
 async function saveSettings(){
-  const name=val("sn"),phone=val("ph"),il=val("sil"),ilce=val("sic"),addr=val("sad"),area=val("ar");
+  const name=val("sn"),phone=val("ph"),il=val("sil"),ilce=val("sic"),addr=val("sad"),area=val("ar"),o1=val("of"),o2=val("ot");
   const min=parseFloat(val("mn").replace(",","."))||0,km=parseFloat(val("km").replace(",","."))||0;
   if(!name)return fail("Dükkan adı gerekli.");
   if(!il||!ilce||!addr)return fail("İl, ilçe ve dükkan adresi zorunlu.");
   if(phone.replace(/\D/g,"").length<10)return fail("Geçerli bir WhatsApp numarası gerekli.");
-  if(await saveShop({name,phone,il,ilce,addr,area,min,km})){S.msg="Kaydedildi ✅";render()}
+  if(await saveShop({name,phone,il,ilce,addr,area,min,km,openFrom:o1,openTo:o2})){S.msg="Kaydedildi ✅";render()}
 }
 async function addP(){
   const price=parseFloat(val("pp").replace(",","."));
@@ -136,8 +141,10 @@ async function addP(){
 }
 async function seed(){await saveShop({products:SEED.map(([name,emoji,price,unit,reyon],i)=>({id:"s"+i,name,emoji,price,unit,reyon}))})}
 async function delP(id){S.cf=null;await saveShop({products:S.myShop.products.filter(p=>p.id!==id)})}
-function editPrice(id){S.ep=S.ep===id?null:id;render()}
-async function savePrice(id){const n=parseFloat(val("np").replace(",","."));if(!isNaN(n))await saveShop({products:S.myShop.products.map(p=>p.id===id?{...p,price:n}:p)});S.ep=null;render()}
+function editP(id){S.ep=S.ep===id?null:id;render()}
+async function toggleOpen(){await saveShop({open:S.myShop.open===false})}
+async function saveEdit(id){const price=parseFloat(val("ep").replace(",","."));if(!val("en")||isNaN(price))return fail("Ad ve fiyat gerekli.");await saveShop({products:S.myShop.products.map(p=>p.id===id?{...p,name:val("en"),emoji:val("ee")||"🛒",price,unit:$("#eu").value,reyon:$("#er").value,out:$("#eo").checked}:p)});S.ep=null;render()}
+const editForm=p=>`<div class="card"><div style="display:flex;gap:6px"><input id="ee" value="${esc(p.emoji)}" style="width:70px;text-align:center"><input id="en" value="${esc(p.name)}"></div><div style="display:flex;gap:6px"><input id="ep" inputmode="decimal" value="${p.price}"><select id="eu">${["adet","kilo","litre","paket"].map(u=>`<option ${p.unit===u?"selected":""}>${u}</option>`).join("")}</select></div><select id="er">${REYON.map(r=>`<option ${p.reyon===r?"selected":""}>${r}</option>`).join("")}</select><label class="mu" style="display:block;margin:4px 0"><input type="checkbox" id="eo" style="width:auto;margin-right:6px" ${p.out?"checked":""}>Stokta yok</label><div style="display:flex;gap:6px"><button style="flex:1" onclick="saveEdit('${p.id}')">Kaydet</button><button class="g" style="flex:1" onclick="editP('${p.id}')">Vazgeç</button></div></div>`;
 
 // ---- yönetici ----
 async function activate(id,days){const s=S.shops.find(x=>x.id===id);const base=Math.max(Date.now(),s?.until||0);try{await db.collection("shops").doc(id).update({active:true,until:base+days*864e5})}catch(e){fail(e)}}
@@ -155,16 +162,16 @@ const waCust=o=>"https://wa.me/"+norm(o.phone)+"?text="+encodeURIComponent("Merh
 const dstr=t=>t?new Date(t).toLocaleDateString("tr-TR"):"-";
 
 // ---- ekranlar ----
-function pcard(p){const q=S.cart[p.id]||0;return `<div class="card"><div class="em">${esc(p.emoji)}</div><div style="margin-top:8px"><b>${esc(p.name)}</b></div><div><span class="pr">${fmt(p.price)}</span> <span class="mu">/ ${esc(p.unit)}</span></div><div class="q"><button class="o" onclick="inc('${p.id}',-1)">−</button><b>${q}</b><button onclick="inc('${p.id}',1)">+</button></div></div>`}
+function pcard(p){const q=S.cart[p.id]||0;return `<div class="card"><div class="em">${esc(p.emoji)}</div><div style="margin-top:8px"><b>${esc(p.name)}</b></div><div><span class="pr">${fmt(p.price)}</span> <span class="mu">/ ${esc(p.unit)}</span></div>${p.out?`<div class="mu" style="margin-top:8px">Stokta yok</div>`:`<div class="q"><button class="o" onclick="inc('${p.id}',-1)">−</button><b>${q}</b><button onclick="inc('${p.id}',1)">+</button></div>`}</div>`}
 function shops(){
   if(!S.shops.length)return `<p class="mu c">Senin ilçende (${esc(S.me.ilce)}) henüz aktif bakkal yok.</p>`;
-  return `<h2>Bakkalını seç</h2>`+S.shops.map(s=>`<div class="card"><div class="row"><span><b>🏪 ${esc(s.name)}</b><br><span class="mu">📍 ${esc(s.addr)}<br>${(s.products||[]).length} ürün${s.min?" · min. "+fmt(s.min):""}${s.km?" · kurye "+s.km+" km":""}</span></span><button onclick="pick('${s.id}')">Gir</button></div></div>`).join("");
+  return `<h2>Bakkalını seç</h2>`+S.shops.map(s=>`<div class="card"><div class="row"><span><b>🏪 ${esc(s.name)}</b> ${isOpen(s)?"🟢 Açık":"🔴 Kapalı"}<br><span class="mu">📍 ${esc(s.addr)}<br>${(s.products||[]).length} ürün${s.min?" · min. "+fmt(s.min):""}${s.km?" · kurye "+s.km+" km":""}</span></span><button onclick="pick('${s.id}')">Gir</button></div></div>`).join("");
 }
 function shop(){
   if(!cur())return `<p class="mu c">Önce bir bakkal seç.<br><br><button onclick="go('shops')">Bakkallar</button></p>`;
   const P=prods();if(!P.length)return `<p class="mu c">Bu bakkal henüz ürün eklememiş.</p>`;
   const rs=[...new Set(P.map(p=>p.reyon))],c=cur();
-  return `<p class="mu">📍 ${esc(c.addr)}</p>`+(c.min?`<p class="mu">Minimum sipariş tutarı: <b>${fmt(c.min)}</b></p>`:"")+(c.km?`<p class="mu">🛵 Kurye hizmeti: <b>${c.km} km</b>’ye kadar${c.area?" ("+esc(c.area)+")":""}</p>`:`<p class="mu">Bu bakkal kurye vermiyor, gelip alman gerekir.</p>`)+rs.map(r=>`<h2>${esc(r)} reyonu</h2><div class="grid">${P.filter(p=>p.reyon===r).map(pcard).join("")}</div>`).join("");
+  return (!isOpen(c)?`<div class="warn">🔴 Bu bakkal şu an kapalı, sipariş veremezsin.${c.openFrom?" Çalışma saatleri: "+c.openFrom+"–"+c.openTo:""}</div>`:"")+`<p class="mu">📍 ${esc(c.addr)}</p>`+(c.min?`<p class="mu">Minimum sipariş tutarı: <b>${fmt(c.min)}</b></p>`:"")+(c.km?`<p class="mu">🛵 Kurye hizmeti: <b>${c.km} km</b>’ye kadar${c.area?" ("+esc(c.area)+")":""}</p>`:`<p class="mu">Bu bakkal kurye vermiyor, gelip alman gerekir.</p>`)+rs.map(r=>`<h2>${esc(r)} reyonu</h2><div class="grid">${P.filter(p=>p.reyon===r).map(pcard).join("")}</div>`).join("");
 }
 function cart(){
   const it=cartItems();
@@ -188,13 +195,13 @@ const mine=()=>`<h2>Siparişlerim</h2>`+(S.orders.length?S.orders.map(o=>ordCard
 function status(){const s=S.myShop;if(!s)return `<div class="warn">Önce “Dükkanım” sekmesinden dükkanını kur.</div>`;
   if(s.active)return `<div class="warn">✅ Dükkanın aktif. Bitiş tarihi: <b>${dstr(s.until)}</b></div>`;
   return `<div class="warn">⏳ Dükkanın henüz aktif değil, müşteriler göremez. Ödemeyi yaptıktan sonra yönetici aktif eder.<br>${esc(PAY_INFO)}<br><a class="wa" href="https://wa.me/${ADMIN_PHONE}" target="_blank" rel="noopener">💬 Yöneticiye yaz</a></div>`}
-const sOrders=()=>status()+`<h2>Gelen siparişler</h2>`+(S.orders.length?S.orders.map(o=>ordCard(o,true)).join(""):`<p class="mu c">Henüz sipariş yok.</p>`);
-function settings(){const s=S.myShop||{};return `<h2>${S.myShop?"Ayarlar":"Bakkalını kur"}</h2><div class="card"><div class="mu">Dükkan adı *</div><input id="sn" value="${esc(s.name)}" placeholder="Örn: Furkan Market"><div class="mu">İl * / İlçe * (sadece bu ilçedeki müşteriler görür)</div><div style="display:flex;gap:6px"><input id="sil" placeholder="İl" value="${esc(s.il)}"><input id="sic" placeholder="İlçe" value="${esc(s.ilce)}"></div><div class="mu">Dükkan adresi *</div><textarea id="sad" rows="2">${esc(s.addr)}</textarea><div class="mu">WhatsApp numaran *</div><input id="ph" inputmode="tel" value="${esc(s.phone)}" placeholder="05xx xxx xx xx"><div class="mu">Minimum sipariş tutarı (TL, 0 = sınır yok)</div><input id="mn" inputmode="decimal" value="${s.min||""}"><div class="mu">Kurye mesafesi (km, 0 = kurye yok)</div><input id="km" inputmode="decimal" value="${s.km||""}"><div class="mu">Hizmet bölgesi (isteğe bağlı)</div><input id="ar" value="${esc(s.area)}"><button style="width:100%;margin-top:6px" onclick="saveSettings()">Kaydet</button></div>`}
+const sOrders=()=>status()+(S.myShop?`<div class="row"><span>${isOpen(S.myShop)?"🟢 Dükkan açık":"🔴 Dükkan kapalı"}</span><button class="g" onclick="toggleOpen()">${S.myShop.open===false?"Dükkanı aç":"Dükkanı kapat"}</button></div>`:"")+(S.newCount?`<div class="warn" onclick="S.newCount=0;render()">🔔 <b>${S.newCount} yeni sipariş geldi!</b> (kapatmak için dokun)</div>`:"")+`<h2>Gelen siparişler (${S.orders.filter(o=>o.status==="Yeni").length} yeni)</h2>`+(S.orders.length?S.orders.map(o=>ordCard(o,true)).join(""):`<p class="mu c">Henüz sipariş yok.</p>`);
+function settings(){const s=S.myShop||{};return `<h2>${S.myShop?"Ayarlar":"Bakkalını kur"}</h2><div class="card"><div class="mu">Dükkan adı *</div><input id="sn" value="${esc(s.name)}" placeholder="Örn: Furkan Market"><div class="mu">İl * / İlçe * (sadece bu ilçedeki müşteriler görür)</div><div style="display:flex;gap:6px"><input id="sil" placeholder="İl" value="${esc(s.il)}"><input id="sic" placeholder="İlçe" value="${esc(s.ilce)}"></div><div class="mu">Dükkan adresi *</div><textarea id="sad" rows="2">${esc(s.addr)}</textarea><div class="mu">WhatsApp numaran *</div><input id="ph" inputmode="tel" value="${esc(s.phone)}" placeholder="05xx xxx xx xx"><div class="mu">Minimum sipariş tutarı (TL, 0 = sınır yok)</div><input id="mn" inputmode="decimal" value="${s.min||""}"><div class="mu">Kurye mesafesi (km, 0 = kurye yok)</div><input id="km" inputmode="decimal" value="${s.km||""}"><div class="mu">Hizmet bölgesi (isteğe bağlı)</div><input id="ar" value="${esc(s.area)}"><div class="mu">Çalışma saatleri (boş bırakırsan her zaman açık)</div><div style="display:flex;gap:6px"><input id="of" type="time" value="${esc(s.openFrom)}"><input id="ot" type="time" value="${esc(s.openTo)}"></div><button style="width:100%;margin-top:6px" onclick="saveSettings()">Kaydet</button></div>`}
 function sProds(){
   if(!S.myShop)return settings();
   const P=S.myShop.products||[];
   return status()+settings()+`<h2>Ürün ekle</h2><div class="card"><div style="display:flex;gap:6px"><input id="pe" placeholder="🛒" style="width:70px;text-align:center"><input id="pn" placeholder="Ürün adı"></div><div style="display:flex;gap:6px"><input id="pp" inputmode="decimal" placeholder="Fiyat"><select id="pu"><option>adet</option><option>kilo</option><option>litre</option><option>paket</option></select></div><select id="pr2">${REYON.map(r=>`<option>${r}</option>`).join("")}</select><button style="width:100%;margin-top:6px" onclick="addP()">Ürünü ekle</button></div><h2>Ürünlerim</h2>`+
-  (P.length?P.map(p=>`<div class="card"><div class="row"><span>${esc(p.emoji)} <b>${esc(p.name)}</b><br><span class="mu">${esc(p.reyon)} · ${fmt(p.price)} / ${esc(p.unit)}</span></span><span>${S.ep===p.id?`<input id="np" inputmode="decimal" value="${p.price}" style="width:80px"><button onclick="savePrice('${p.id}')">Tamam</button>`:`<button class="g" onclick="editPrice('${p.id}')">Fiyat</button>`} ${S.cf==="p"+p.id?`<button onclick="delP('${p.id}')">Emin misin?</button>`:`<button class="o" onclick="askDel('p${p.id}')">Sil</button>`}</span></div></div>`).join(""):`<p class="mu c">Ürün yok.<br><br><button onclick="seed()">Örnek ürünleri ekle</button></p>`);
+  (P.length?P.map(p=>S.ep===p.id?editForm(p):`<div class="card"><div class="row"><span>${esc(p.emoji)} <b>${esc(p.name)}</b>${p.out?' <span class="badge">Stokta yok</span>':''}<br><span class="mu">${esc(p.reyon)} · ${fmt(p.price)} / ${esc(p.unit)}</span></span><span><button class="g" onclick="editP('${p.id}')">Düzenle</button> ${S.cf==="p"+p.id?`<button onclick="delP('${p.id}')">Emin misin?</button>`:`<button class="o" onclick="askDel('p${p.id}')">Sil</button>`}</span></div></div>`).join(""):`<p class="mu c">Ürün yok.<br><br><button onclick="seed()">Örnek ürünleri ekle</button></p>`);
 }
 function admin(){
   const l=[...S.shops].sort((a,b)=>(a.active?1:0)-(b.active?1:0)||(a.name||"").localeCompare(b.name||""));
@@ -216,7 +223,7 @@ function render(){
     h=`<div class="top"><div><b>Merhaba ${esc(S.me?.name||"Yönetici")}</b><div class="mu">${sub}</div></div><button class="o" onclick="logout()">Çıkış</button></div><div class="tabs">${tabs.map(x=>`<button class="${t===x[0]?"on":""}" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>${S.msg?`<p class="pr">${esc(S.msg)}</p>`:""}`;
     h+=({shops,shop,cart,mine,prof:()=>profile(false),orders:sOrders,prods:sProds,admin}[t])();
     if(r==="cust"&&t==="shop"&&count())h+=`<div class="bar"><button onclick="go('cart')">Sepete git · ${fmt(total())}</button></div>`;
-    if(r==="cust"&&t==="cart"&&count()){const m=cur()?.min||0;h+=m&&total()<m?`<div class="bar"><button disabled style="opacity:.5">Minimum ${fmt(m)} · ${fmt(m-total())} daha ekle</button></div>`:`<div class="bar"><button onclick="order()">Siparişi ver · ${fmt(total())}</button></div>`}
+    if(r==="cust"&&t==="cart"&&count()){const m=cur()?.min||0,cl=cur()&&!isOpen(cur());h+=cl?`<div class="bar"><button disabled style="opacity:.5">Bakkal şu an kapalı</button></div>`:m&&total()<m?`<div class="bar"><button disabled style="opacity:.5">Minimum ${fmt(m)} · ${fmt(m-total())} daha ekle</button></div>`:`<div class="bar"><button onclick="order()">Siparişi ver · ${fmt(total())}</button></div>`}
   }
   a.innerHTML=h;
   if(keep){const e=document.getElementById(keep);if(e&&kv!==undefined){e.value=kv;e.focus()}}
