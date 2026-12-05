@@ -50,6 +50,7 @@ button{transition:transform .1s}button:active{transform:scale(.96)}
 const CFG={apiKey:"AIzaSyBZvYhT2pDHdiBlq69ARa4cRZUb3oYTaJk",authDomain:"siparis-app-2094f.firebaseapp.com",projectId:"siparis-app-2094f",storageBucket:"siparis-app-2094f.firebasestorage.app",messagingSenderId:"760551863414",appId:"1:760551863414:web:5593c03caa83ea0f749b57"};
 // BURAYI DOLDUR: yönetici UID'n (Authentication > Users > User UID), kendi Telefon numaran ve havale bilgin
 const ADMIN_UID="JGTi5AmlivVElryMddlUbz2J06z2";
+const VER="v14";
 const ADMIN_PHONE="905306840526";
 const PAY_INFO="Havale bilgileri için bize WhatsApp’tan yazın.";
 firebase.initializeApp(CFG);const auth=firebase.auth(),db=firebase.firestore();auth.languageCode="tr";
@@ -249,7 +250,7 @@ function landing(){return `<div class="hero"><div style="font-size:60px">🏪�
 <h2>Müşteriler için</h2><div class="card"><div>💸 Uygulama <b>ücretsiz</b></div><div>🧾 Kapıda nakit, kapıda kart veya havale</div><div>💬 Bakkalınla uygulamadan canlı mesajlaş</div><div>🔒 Sadece kendi ilçendeki bakkallar</div></div>
 <h2>Bakkallar için</h2><div class="card"><div>📋 Siparişler tek ekranda, karışıklık yok</div><div>🛠️ Fiyat, stok, minimum tutar, kurye mesafesi sende</div><div>🔔 Yeni sipariş gelince ses ve titreşim</div><div>🕘 Çalışma saatleri ve tek tuşla aç/kapat</div></div>
 <div class="hero" style="background:linear-gradient(135deg,#25d366,#128c7e)"><h2>Dükkanını dijitale taşı!</h2><p style="margin:0 0 14px">Kurulum dakikalar sürer. Sorularını WhatsApp’tan yaz.</p><a class="wbtn" href="https://wa.me/${ADMIN_PHONE}?text=${encodeURIComponent("Merhaba, Bakkalım Cebimde hakkında bilgi almak istiyorum.")}" target="_blank" rel="noopener" style="color:#128c7e">💬 WhatsApp’tan bilgi al</a></div>
-<p class="mu c" style="padding:10px 0 0">© Bakkalım Cebimde · Deneme sürümü</p>`}
+<p class="mu c" style="padding:10px 0 0">© Bakkalım Cebimde · Deneme sürümü · ${VER}</p>`}
 function loginView(){
   if(!S.lr)return landing();
   const t=S.lr==="cust"?"Müşteri":"Bakkal";
@@ -290,6 +291,7 @@ function render(){
     h=`<div class="top"><div><b>Merhaba ${esc(S.me?.name||"Yönetici")}</b> <span class="badge" style="background:var(--pr);color:#fff">${r==="admin"?"👑 Yönetici":r==="sell"?"🏪 Bakkal hesabı":"🛒 Müşteri hesabı"}</span><div class="mu">${sub}</div></div><button class="o" onclick="logout()">Çıkış</button></div>${S.msg?`<p class="pr">${esc(S.msg)}</p>`:""}`;
     h+=({shops,shop,cart,mine,prof:()=>profile(false),orders:sOrders,prods:sProds,admin}[t])();
     h+=nav(tabs,t);
+    h+=`<p class="mu c" style="padding:6px 0 0;font-size:11px">Sürüm ${VER}</p>`;
     if(r==="cust"&&t==="shop"&&count())h+=`<div class="bar"><button onclick="go('cart')">Sepete git · ${fmt(total())}</button></div>`;
     if(r==="cust"&&t==="cart"&&count()){const m=cur()?.min||0,cl=cur()&&!isOpen(cur());h+=cl?`<div class="bar"><button disabled style="opacity:.5">Bakkal şu an kapalı</button></div>`:m&&total()<m?`<div class="bar"><button disabled style="opacity:.5">Minimum ${fmt(m)} · ${fmt(m-total())} daha ekle</button></div>`:`<div class="bar"><button onclick="order()">Siparişi ver · ${fmt(grand())}</button></div>`}
   }
