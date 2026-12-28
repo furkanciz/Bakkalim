@@ -235,7 +235,7 @@ const bestDisc=()=>{const c=cur();if(!c||!(c.disc||[]).length)return{amt:0,rule:
 const grand=()=>total()-bestDisc().amt+(S.dt==="kurye"&&cur()?(+cur().fee||0):0);
 const count=()=>Object.keys(S.cart).length;
 async function order(){
-  const items=cartItems(),sh=cur();if(!items.length||!sh)return;
+  const items=cartItems(),sh=cur();if(!items.length||!sh||S.busy)return;
   if(!(sh.until>Date.now()))return fail("Bu dükkan şu an hizmet vermiyor.");
   if(!isOpen(sh))return fail("Bu bakkal şu an kapalı.");
   S.note=$("#note")?.value||"";
@@ -246,10 +246,10 @@ async function order(){
   if(!S.pay)return fail("Lütfen ödeme şeklini seç.");
   if(sh.min&&total()<sh.min)return fail("Minimum sipariş tutarı "+fmt(sh.min)+". "+fmt(sh.min-total())+" daha ürün eklemelisin.");
   try{
-    await db.collection("orders").add({t:Date.now(),shop:sh.id,shopName:sh.name,name:S.me.name,uid:S.uid,note:S.note,phone:"0"+nph(S.cphone),adr:S.dt==="kurye"?S.adr.trim():"",dt:S.dt,pay:S.pay,status:"Yeni",total:grand(),disc:bestDisc().amt,fee:S.dt==="kurye"?(+sh.fee||0):0,eta:sh.eta||"",items:items.map(p=>({i:p.id,n:p.name,e:p.emoji,q:p.q,u:p.unit,p:p.price}))});
+    S.busy=true;await db.collection("orders").add({t:Date.now(),shop:sh.id,shopName:sh.name,name:S.me.name,uid:S.uid,note:S.note,phone:"0"+nph(S.cphone),adr:S.dt==="kurye"?S.adr.trim():"",dt:S.dt,pay:S.pay,status:"Yeni",total:grand(),disc:bestDisc().amt,fee:S.dt==="kurye"?(+sh.fee||0):0,eta:sh.eta||"",items:items.map(p=>({i:p.id,n:p.name,e:p.emoji,q:p.q,u:p.unit,p:p.price}))});
     try{if(S.dt==="kurye")localStorage.setItem("bk_ok_"+sh.id,"1");await db.collection("users").doc(S.uid).set({...S.me,phone:"0"+nph(S.cphone),addr:S.dt==="kurye"?S.adr.trim():(S.me.addr||"")})}catch(x){}
     S.cart={};S.note="";S.tab="mine";S.msg="Siparişin alındı ✅ Bakkalla uygulamadan yazışmak için “Mesajlaş”a bas.";
-  }catch(e){return fail(e)}
+  }catch(e){return fail(e)}finally{S.busy=false}
   render();scrollTo(0,0);
 }
 async function setStatus(id,s){try{await db.collection("orders").doc(id).update({status:s})}catch(e){fail(e)}}
@@ -681,6 +681,7 @@ function render(){
     const sub=r==="admin"?"Yönetici":r==="sell"?"🏪 "+esc(S.myShop?.name||"Bakkalını kur"):(cur()?"🏪 "+esc(cur().name):"📍 "+esc(S.me.ilce)+" · bakkal seçilmedi");
     let t=S.tab;if(t!=="help"&&!tabs.some(x=>x[0]===t))t=tabs[0][0];
     h=`<div class="top"><div style="display:flex;gap:8px;min-width:0"><img src="${LOGO}" alt="" style="width:46px;height:46px;flex:none"><div style="min-width:0"><b>Merhaba ${esc(S.me?.name||"Yönetici")}</b> <span class="badge" style="background:var(--pr);color:#fff">${r==="admin"?"👑 Yönetici":r==="sell"?"🏪 Bakkal hesabı":"🛒 Müşteri hesabı"}</span><div class="mu">${sub}</div></div></div><div style="display:flex;gap:6px;flex:none">${r!=="admin"?`<button class="g" onclick="go('help')" style="padding:10px 12px">❓${supUnread()?` <span class="badge" style="background:var(--pr);color:#fff">!</span>`:""}</button>`:""}<button class="o" onclick="logout()">Çıkış</button></div></div>${S.msg?`<p class="pr">${esc(S.msg)}</p>`:""}`;
+    if(r==="cust"&&(t==="shops"||t==="shop"||t==="cart"))h+=`<button style="width:100%;margin:8px 0;padding:16px;font-size:17px" onclick="vOpen()">🎤 Sesle sipariş ver</button>`;
     h+=({shops,shop,cart,mine,prof:()=>profile(false),orders:sOrders,prods:sProds,settings:sSettings,help,admin:adminSummary,ashops:adminShops,apays:adminPays,asup:adminSupport,aedit:adminEdit}[t])();
     h+=nav(tabs,t);
     h+=`<p class="mu c" style="padding:6px 0 0;font-size:11px">Sürüm ${VER}</p>`;
@@ -691,8 +692,55 @@ function render(){
   if(!h.includes('class="nav"'))h=brandBar()+h;
   a.innerHTML=h;
   const cl=document.getElementById("chatlog");if(cl)cl.scrollTop=cl.scrollHeight;
-  if(keep){const e=document.getElementById(keep);if(e&&kv!==undefined){e.value=kv;e.focus()}}
+  if(keep){const e=document.getElementById(keep);if(e&&kv!==undefined){e.value=kv;e.focus({preventScroll:true})}}
 }
 document.body.insertAdjacentHTML("beforeend","<datalist id=\"iller\">"+ILLER.map(i=>"<option value=\""+i+"\">").join("")+"</datalist>");
+/* Sesli sipariş */
+const VN={bir:1,iki:2,uc:3,dort:4,bes:5,alti:6,yedi:7,sekiz:8,dokuz:9,on:10,yirmi:20,yarim:.5};
+const VU={kg:"kg",kilo:"kg",gram:"g",gr:"g",tane:"",adet:"",paket:"",sise:"",kutu:"",litre:"",lt:""};
+function parseVoice(t){const out=[];let c=null;const end=()=>{if(c&&c.w.length)out.push(c);c=null};
+String(t).replace(/(\d),(\d)/g,"$1.$2").replace(/(\d)(?=[a-zçğıöşü])/gi,"$1 ").replace(/[,;\n]|\.(?!\d)/g," ve ").split(/\s+/).forEach(raw=>{const k=nk(raw);if(!k)return;
+if(k==="ve"){end();return}if(["de","da","tanede","lutfen","istiyorum","gonder","gonderin"].includes(k)){if(c&&!c.w.length&&k==="de")c=null;return}
+const n=/^\d+(\.\d+)?$/.test(raw)?+raw:VN[k];
+if(k==="bucuk"){if(c)c.q+=.5;return}
+if(n!==undefined){if(c&&c.w.length)end();c=c?{...c,q:c.q>=10&&n<10?c.q+n:n}:{q:n,u:"",w:[]};return}
+c=c||{q:1,u:"",w:[]};if(k in VU&&!c.w.length){c.u=VU[k];return}c.w.push(raw)});end();return out}
+const vSame=(a,b)=>a===b||Math.min(a.length,b.length)>=3&&(a.startsWith(b)||b.startsWith(a))||Math.min(a.length,b.length)>=5&&a.slice(0,Math.min(a.length,b.length)-1)===b.slice(0,Math.min(a.length,b.length)-1);
+function vMatch(words,P){const q=words.map(nk),head=q[q.length-1];return P.filter(p=>!p.out).map(p=>{const n=String(p.name).split(/\s+/).map(nk).filter(x=>x&&!/^\d/.test(x)&&!(x in VU));
+if(!n.some(x=>vSame(x,head)))return null;return{p,s:q.filter(a=>n.some(x=>vSame(a,x))).length/q.length+n.filter(x=>q.some(a=>vSame(a,x))).length/n.length}}).filter(Boolean).sort((a,b)=>b.s-a.s).map(x=>x.p)}
+function vQty(it,p){let q=it.u==="g"?it.q/1000:it.q;const m=String(p.name).match(/(\d+(?:[.,]\d+)?)\s*(kg|kilo)/i);
+if(m&&(it.u==="kg"||it.u==="g"))q=q/parseFloat(m[1].replace(",","."));
+return p.unit==="kilo"&&!m?q:Math.max(1,Math.ceil(q))}
+let vRec=null,vRows=[];
+const vBox=()=>document.getElementById("vbox");
+function vClose(){if(vRec){try{vRec.abort()}catch(e){}vRec=null}vBox()?.remove()}
+function vOpen(){const last=S.orders[0];
+if(!cur()){const id=last&&S.shops.some(s=>s.id===last.shop)?last.shop:S.shops.length===1?S.shops[0].id:null;if(!id){go("shops");return toast("Önce bakkalını seç, sonra mikrofona bas.")}pick(id)}
+vClose();document.body.insertAdjacentHTML("beforeend",`<div id="vbox" style="position:fixed;inset:0;z-index:15;background:var(--card);overflow:auto;padding:16px"><div style="max-width:520px;margin:0 auto"><div class="row"><b>🎤 ${esc(cur().name)}</b><button class="o" onclick="vClose()">Kapat</button></div><p class="mu">Örnek: “1 ekmek, 2 kilo toz şeker”</p><button id="vmic" style="width:100%;padding:18px" onclick="vListen()">🎤 Konuşmaya başla</button><textarea id="vtext" rows="3" placeholder="Söylediklerin burada görünür. Elle de yazabilirsin."></textarea><button class="g" style="width:100%" onclick="vShow()">Listeyi hazırla</button><div id="vlist"></div></div></div>`)}
+function vListen(){const R=window.SpeechRecognition||window.webkitSpeechRecognition,b=document.getElementById("vmic"),ta=document.getElementById("vtext");
+if(!R)return toast("Bu cihazda uygulama içi ses tanıma yok. Kutuya dokunup klavyedeki mikrofonu kullan.");
+if(vRec){vRec.stop();return}
+const r=new R(),before=ta.value.trim();r.lang="tr-TR";r.interimResults=true;r.continuous=false;
+r.onresult=e=>{ta.value=(before?before+", ":"")+Array.from(e.results).map(x=>x[0].transcript).join(" ")};
+r.onerror=e=>toast(e.error==="not-allowed"?"Mikrofon izni ver, sonra tekrar dene.":"Ses anlaşılamadı, tekrar dene.");
+r.onend=()=>{vRec=null;if(!b.isConnected)return;b.textContent="🎤 Tekrar söyle (ekle)";if(ta.value.trim())vShow()};
+try{r.start();vRec=r;b.textContent="⏹ Dinliyorum… bitince bas"}catch(e){toast("Mikrofon başlatılamadı.")}}
+function vShow(){const el=document.getElementById("vlist");if(!el)return;vRows=parseVoice(document.getElementById("vtext").value).map(it=>({it,c:vMatch(it.w,prods())}));
+if(!vRows.length){el.innerHTML=`<p class="mu">Ürün anlaşılamadı. Tekrar söyle.</p>`;return}
+const last=S.orders[0]||{},dt=S.dt||(last.dt==="kurye"&&!cur().km?"":last.dt)||"",pay=S.pay||last.pay||"";
+el.innerHTML=vRows.map((r,i)=>r.c.length?`<div class="card"><select id="vp${i}">${r.c.slice(0,6).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${fmt(p.price)}/${esc(p.unit)}</option>`).join("")}<option value="">Bunu ekleme</option></select><input id="vq${i}" type="number" min="0" step="any" value="${vQty(r.it,r.c[0])}" aria-label="Miktar"></div>`:`<div class="warn">“${esc(r.it.w.join(" "))}” listede yok. Bakkala not olarak iletilecek.</div>`).join("")+
+`<select id="vdt"><option value="">Teslimat şeklini seç *</option>${cur().km?`<option value="kurye" ${dt==="kurye"?"selected":""}>🛵 Kurye getirsin</option>`:""}<option value="gel" ${dt==="gel"?"selected":""}>🚶 Ben gelip alacağım</option></select><select id="vpay"><option value="">Ödeme şeklini seç *</option>${PAYS.map(x=>`<option ${pay===x?"selected":""}>${x}</option>`).join("")}</select><button style="width:100%" onclick="vConfirm()">Onayla ve bakkala gönder</button>`}
+async function vConfirm(){const extra=[];let n=0;const add={};
+vRows.forEach((r,i)=>{if(!r.c.length){extra.push(r.it.q+" "+(r.it.u?r.it.u+" ":"")+r.it.w.join(" "));return}const id=val("vp"+i),q=parseFloat(val("vq"+i));if(id&&q>0){add[id]=(add[id]||0)+q;n++}});
+if(!n)return toast("En az bir listedeki ürün gerekli.");
+Object.assign(S.cart,add);S.dt=val("vdt");S.pay=val("vpay");const note=extra.length?"Listede olmayan istek: "+extra.join(", "):"";
+vClose();S.note=note;go("cart");await order()}
+
+/* Geri tuşu / kaydırma hareketi uygulamayı kapatmasın */
+let backAt=0;
+document.addEventListener("click",()=>{if(!(history.state&&history.state.bk))history.pushState({bk:1},"")},true);
+addEventListener("popstate",()=>{const first=role()==="sell"?"orders":role()==="admin"?"admin":"shops";
+if(vBox())vClose();else if(S.page){S.page=null;render()}else if(S.chat){S.chat=null;render()}else if(S.user&&S.tab&&S.tab!==first)go(first);else{if(Date.now()-backAt<2000){history.back();return}backAt=Date.now();toast("Çıkmak için tekrar geri bas")}
+history.pushState({bk:1},"")});
 render();
 </script></body></html>
